@@ -9,7 +9,8 @@ from tkinter import messagebox
 from PIL import Image, ImageTk
 import websockets
 
-SERVER_URL = "wss://YOUR-EYE-LINK-SERVER.onrender.com"
+# Reverse proxy නැත්නම් :8765 තියන්න; reverse proxy තියෙනවා නම් "ws://vihans.center.lk" කරන්න
+SERVER_URL = "ws://vihans.center.lk:8765"
 
 ws_conn = None
 target_id = ""
@@ -17,12 +18,14 @@ is_connected = False
 last_move_time = 0
 loop = asyncio.new_event_loop()
 
+
 async def send_msg(msg):
     if ws_conn:
         try:
             await ws_conn.send(json.dumps(msg))
         except Exception:
             pass
+
 
 def connect_btn_click():
     global target_id
@@ -36,10 +39,12 @@ def connect_btn_click():
         send_msg({"action": "connect_request", "target_id": target_id, "password": pwd}), loop
     )
 
+
 def get_rel_coords(event):
     w = screen_label.winfo_width()
     h = screen_label.winfo_height()
     return event.x / max(w, 1), event.y / max(h, 1)
+
 
 def on_mouse_move(event):
     global last_move_time
@@ -53,6 +58,7 @@ def on_mouse_move(event):
             send_msg({"action": "control", "target_id": target_id, "type": "move", "x": rx, "y": ry}), loop
         )
 
+
 def on_left_click(event):
     if not is_connected:
         return
@@ -62,6 +68,7 @@ def on_left_click(event):
         send_msg({"action": "control", "target_id": target_id, "type": "click", "x": rx, "y": ry}), loop
     )
 
+
 def on_right_click(event):
     if not is_connected:
         return
@@ -69,6 +76,7 @@ def on_right_click(event):
     asyncio.run_coroutine_threadsafe(
         send_msg({"action": "control", "target_id": target_id, "type": "right_click", "x": rx, "y": ry}), loop
     )
+
 
 def on_double_click(event):
     if not is_connected:
@@ -78,6 +86,7 @@ def on_double_click(event):
         send_msg({"action": "control", "target_id": target_id, "type": "double_click", "x": rx, "y": ry}), loop
     )
 
+
 def on_mouse_scroll(event):
     if not is_connected:
         return
@@ -85,12 +94,15 @@ def on_mouse_scroll(event):
         send_msg({"action": "control", "target_id": target_id, "type": "scroll", "dy": event.delta}), loop
     )
 
+
 def on_key_press(event):
     if not is_connected:
         return
     asyncio.run_coroutine_threadsafe(
-        send_msg({"action": "control", "target_id": target_id, "type": "key", "key": event.keysym, "char": event.char}), loop
+        send_msg({"action": "control", "target_id": target_id, "type": "key", "key": event.keysym, "char": event.char}),
+        loop,
     )
+
 
 def update_screen(img_b64):
     img_data = base64.b64decode(img_b64)
@@ -101,6 +113,7 @@ def update_screen(img_b64):
     photo = ImageTk.PhotoImage(img)
     screen_label.config(image=photo)
     screen_label.image = photo
+
 
 async def admin_loop():
     global ws_conn, is_connected
@@ -126,9 +139,11 @@ async def admin_loop():
             root.after(0, lambda: status_lbl.config(text="Reconnecting...", fg="red"))
             await asyncio.sleep(3)
 
+
 def start_loop():
     asyncio.set_event_loop(loop)
     loop.run_until_complete(admin_loop())
+
 
 root = tk.Tk()
 root.title("Eye Link - Admin")
@@ -146,8 +161,13 @@ pwd_entry = tk.Entry(top_frame, width=12, font=("Arial", 12))
 pwd_entry.pack(side=tk.LEFT, padx=5)
 
 tk.Button(
-    top_frame, text="Connect", command=connect_btn_click,
-    bg="#0052cc", fg="white", font=("Arial", 10, "bold"), padx=15
+    top_frame,
+    text="Connect",
+    command=connect_btn_click,
+    bg="#0052cc",
+    fg="white",
+    font=("Arial", 10, "bold"),
+    padx=15,
 ).pack(side=tk.LEFT, padx=15)
 
 status_lbl = tk.Label(top_frame, text="Connecting...", bg="#f0f2f5", font=("Arial", 10, "bold"), fg="orange")
