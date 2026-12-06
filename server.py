@@ -102,6 +102,17 @@ async def handler(websocket, path=None):
                         "msg": "Client ඉල්ලීම ප්‍රතික්ෂේප කළා."
                     })
 
+            # 4b. Client stops active screen sharing
+            elif action == "stop_sharing":
+                if registered_client_id and registered_client_id in clients:
+                    admin_ws = clients[registered_client_id].get("admin_ws")
+                    clients[registered_client_id]["admin_ws"] = None
+                    print(f"[Eye Link] Screen sharing STOPPED by Client {registered_client_id}")
+                    await safe_send(admin_ws, {
+                        "action": "session_ended",
+                        "msg": "Client screen sharing නතර කළා."
+                    })
+
             # 5. Client streams screen frames to Admin
             elif action == "screen_data":
                 if registered_client_id and registered_client_id in clients:
@@ -128,7 +139,6 @@ async def handler(websocket, path=None):
     except Exception as e:
         print(f"[Eye Link] Handler error: {e}")
     finally:
-        # Clean up if a registered client disconnected
         if registered_client_id and registered_client_id in clients:
             admin_ws = clients[registered_client_id].get("admin_ws")
             if admin_ws is not None:
@@ -139,7 +149,6 @@ async def handler(websocket, path=None):
             del clients[registered_client_id]
             print(f"[Eye Link] Removed Client {registered_client_id} from active list")
 
-        # Clean up if an admin disconnected while controlling a client
         for cid, info in list(clients.items()):
             if info.get("admin_ws") == websocket:
                 info["admin_ws"] = None
