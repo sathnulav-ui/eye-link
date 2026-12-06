@@ -16,23 +16,24 @@ HISTORY_FILE = "eyelink_recent.json"
 ws_conn = None
 target_id = ""
 is_connected = False
+view_only = False
 last_move_time = 0
 frame_count = 0
 fps_value = 0
 loop = asyncio.new_event_loop()
 
-# Tracks exact rendered screen rectangle inside screen_label for accurate mouse mapping
 render_rect = {"x": 0, "y": 0, "w": 1, "h": 1}
 
 
 # --- Color Palette (Modern Dark Tech UI) ---
-BG_DARK = "#0f172a"       # Main background
-BG_SIDEBAR = "#1e293b"    # Sidebar & cards
-BG_INPUT = "#0f172a"      # Input fields
-ACCENT_BLUE = "#3b82f6"   # Primary action
+BG_DARK = "#0f172a"
+BG_SIDEBAR = "#1e293b"
+BG_INPUT = "#0f172a"
+ACCENT_BLUE = "#3b82f6"
 ACCENT_HOVER = "#2563eb"
-ACCENT_RED = "#ef4444"    # Disconnect
-ACCENT_GREEN = "#10b981"  # Connected / Ready
+ACCENT_RED = "#ef4444"
+ACCENT_GREEN = "#10b981"
+ACCENT_AMBER = "#f59e0b"
 TEXT_PRIMARY = "#f8fafc"
 TEXT_MUTED = "#94a3b8"
 BORDER_COLOR = "#334155"
@@ -82,7 +83,7 @@ def connect_btn_click(preset_id=None, preset_pwd=None):
         messagebox.showwarning("Eye Link", "Target ID සහ Password ඇතුළත් කරන්න.")
         return
 
-    update_status("Waiting for client approval...", "#f59e0b")
+    update_status("Waiting for client approval...", ACCENT_AMBER)
     connect_btn.config(state="disabled", text="Requesting...")
     asyncio.run_coroutine_threadsafe(
         send_msg({"action": "connect_request", "target_id": target_id, "password": pwd}),
@@ -90,12 +91,28 @@ def connect_btn_click(preset_id=None, preset_pwd=None):
     )
 
 
-def disconnect_session():
-    global is_connected
+def disconnect_session(notice_msg=None):
+    global is_connected, view_only
     is_connected = False
+    view_only = False
+    view_mode_btn.config(text="Control: ON", bg=ACCENT_BLUE)
+    screen_label.config(cursor="crosshair")
     show_dashboard_view()
-    update_status("Server Online" if ws_conn else "Reconnecting Server...", ACCENT_GREEN if ws_conn else "#f59e0b")
+    update_status("Server Online" if ws_conn else "Reconnecting Server...", ACCENT_GREEN if ws_conn else ACCENT_AMBER)
     connect_btn.config(state="normal", text="Connect Now")
+    if notice_msg:
+        messagebox.showinfo("Eye Link", notice_msg)
+
+
+def toggle_view_only():
+    global view_only
+    view_only = not view_only
+    if view_only:
+        view_mode_btn.config(text="View Only: ON", bg=ACCENT_AMBER)
+        screen_label.config(cursor="arrow")
+    else:
+        view_mode_btn.config(text="Control: ON", bg=ACCENT_BLUE)
+        screen_label.config(cursor="crosshair")
 
 
 def show_remote_view():
@@ -116,7 +133,6 @@ def update_status(text, color):
 
 
 def get_rel_coords(event):
-    """Maps mouse coordinates inside screen_label to normalized [0..1] remote screen coordinates."""
     rw = render_rect["w"]
     rh = render_rect["h"]
     rx_off = render_rect["x"]
@@ -127,15 +143,16 @@ def get_rel_coords(event):
 
     rel_x = (event.x - rx_off) / rw
     rel_y = (event.y - ry_off) / rh
+    return max(0.0, min(1.0, rel_x)), max(0.0, min(1.0, rel_y))
 
-    clamped_x = max(0.0, min(1.0, rel_x))
-    clamped_y = max(0.0, min(1.0, rel_y))
-    return clamped_x, clamped_y
+
+def can_send_control():
+    return is_connected and not view_only
 
 
 def on_mouse_move(event):
     global last_move_time
-    if not is_connected:
+    if not can_send_control():
         return
     now = time.time()
     if now - last_move_time > 0.07:
@@ -151,6 +168,8 @@ def on_left_click(event):
     if not is_connected:
         return
     screen_label.focus_set()
+    if view_only:
+        return
     rx, ry = get_rel_coords(event)
     asyncio.run_coroutine_threadsafe(
         send_msg({"action": "control", "target_id": target_id, "type": "click", "x": rx, "y": ry}),
@@ -159,7 +178,7 @@ def on_left_click(event):
 
 
 def on_right_click(event):
-    if not is_connected:
+    if not can_send_control():
         return
     rx, ry = get_rel_coords(event)
     asyncio.run_coroutine_threadsafe(
@@ -169,7 +188,7 @@ def on_right_click(event):
 
 
 def on_double_click(event):
-    if not is_connected:
+    if not can_send_control():
         return
     rx, ry = get_rel_coords(event)
     asyncio.run_coroutine_threadsafe(
@@ -179,7 +198,7 @@ def on_double_click(event):
 
 
 def on_mouse_scroll(event):
-    if not is_connected:
+    if not can_send_control():
         return
     scroll_units = int(event.delta / 120) if event.delta else 0
     if scroll_units == 0 and event.delta:
@@ -191,7 +210,7 @@ def on_mouse_scroll(event):
 
 
 def on_key_press(event):
-    if not is_connected:
+    if not can_send_control():
         return
     asyncio.run_coroutine_threadsafe(
         send_msg({"action": "control", "target_id": target_id, "type": "key", "key": event.keysym, "char": event.char}),
@@ -200,7 +219,7 @@ def on_key_press(event):
 
 
 def send_special_key(key_name):
-    if not is_connected:
+    if not can_send_control():
         return
     asyncio.run_coroutine_threadsafe(
         send_msg({"action": "control", "target_id": target_id, "type": "key", "key": key_name, "char": ""}),
@@ -231,8 +250,6 @@ def update_screen(img_b64):
     render_rect["h"] = fit_h
 
     resized = img.resize((fit_w, fit_h), Image.Resampling.BILINEAR)
-
-    # Place fitted image centered on a black canvas matching label dimensions
     canvas = Image.new("RGB", (box_w, box_h), (0, 0, 0))
     canvas.paste(resized, (offset_x, offset_y))
 
@@ -261,19 +278,23 @@ async def admin_loop():
                 root.after(0, lambda: update_status("Server Online", ACCENT_GREEN))
                 async for message in ws:
                     data = json.loads(message)
-                    if data["action"] == "error":
+                    action = data.get("action")
+                    if action == "error":
                         is_connected = False
                         root.after(0, show_dashboard_view)
                         root.after(0, lambda: connect_btn.config(state="normal", text="Connect Now"))
                         root.after(0, lambda: update_status("Connection Failed", ACCENT_RED))
                         root.after(0, lambda m=data["msg"]: messagebox.showerror("Eye Link", m))
-                    elif data["action"] == "connected":
+                    elif action == "session_ended":
+                        msg = data.get("msg", "Session ended.")
+                        root.after(0, lambda m=msg: disconnect_session(m))
+                    elif action == "connected":
                         is_connected = True
                         save_recent(target_id, pwd_entry.get().strip())
                         root.after(0, lambda: connect_btn.config(state="normal", text="Connect Now"))
                         root.after(0, lambda: update_status(f"Active: {target_id}", ACCENT_BLUE))
                         root.after(0, show_remote_view)
-                    elif data["action"] == "screen_data" and is_connected:
+                    elif action == "screen_data" and is_connected:
                         b64_img = data["image"]
                         root.after(0, lambda s=b64_img: update_screen(s))
         except Exception:
@@ -281,7 +302,7 @@ async def admin_loop():
             is_connected = False
             root.after(0, show_dashboard_view)
             root.after(0, lambda: connect_btn.config(state="normal", text="Connect Now"))
-            root.after(0, lambda: update_status("Reconnecting Server...", "#f59e0b"))
+            root.after(0, lambda: update_status("Reconnecting Server...", ACCENT_AMBER))
             await asyncio.sleep(3)
 
 
@@ -310,7 +331,6 @@ tk.Label(brand_frame, text="REMOTE DESKTOP CONSOLE", font=("Segoe UI", 8, "bold"
 
 tk.Frame(sidebar, bg=BORDER_COLOR, height=1).pack(fill=tk.X, padx=16)
 
-# Navigation Menu Items
 nav_frame = tk.Frame(sidebar, bg=BG_SIDEBAR, pady=16, padx=12)
 nav_frame.pack(fill=tk.X)
 
@@ -336,9 +356,8 @@ def nav_button(parent, text, cmd, active=False):
     return btn
 
 
-nav_button(nav_frame, "🖥   Dashboard", disconnect_session, active=True)
+nav_button(nav_frame, "🖥   Dashboard", lambda: disconnect_session(), active=True)
 
-# Server Info Card in Sidebar
 server_card = tk.Frame(sidebar, bg=BG_DARK, padx=14, pady=14)
 server_card.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=18)
 
@@ -347,9 +366,9 @@ tk.Label(server_card, text="vihans.center.lk", font=("Segoe UI", 9, "bold"), bg=
 
 status_row = tk.Frame(server_card, bg=BG_DARK)
 status_row.pack(fill=tk.X)
-status_dot = tk.Label(status_row, text="●", font=("Segoe UI", 10), bg=BG_DARK, fg="#f59e0b")
+status_dot = tk.Label(status_row, text="●", font=("Segoe UI", 10), bg=BG_DARK, fg=ACCENT_AMBER)
 status_dot.pack(side=tk.LEFT)
-status_lbl = tk.Label(status_row, text="Connecting...", font=("Segoe UI", 9, "bold"), bg=BG_DARK, fg="#f59e0b")
+status_lbl = tk.Label(status_row, text="Connecting...", font=("Segoe UI", 9, "bold"), bg=BG_DARK, fg=ACCENT_AMBER)
 status_lbl.pack(side=tk.LEFT, padx=(5, 0))
 
 
@@ -357,7 +376,6 @@ status_lbl.pack(side=tk.LEFT, padx=(5, 0))
 main_area = tk.Frame(root, bg=BG_DARK)
 main_area.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
-# 1. Dashboard View
 dashboard_frame = tk.Frame(main_area, bg=BG_DARK)
 dashboard_frame.pack(fill=tk.BOTH, expand=True, padx=28, pady=24)
 
@@ -372,7 +390,6 @@ tk.Label(
     fg=TEXT_MUTED,
 ).pack(anchor="w", pady=(4, 0))
 
-# Quick Connect Card
 connect_card = tk.Frame(
     dashboard_frame,
     bg=BG_SIDEBAR,
@@ -388,7 +405,6 @@ tk.Label(connect_card, text="NEW REMOTE SESSION", font=("Segoe UI", 9, "bold"), 
 inputs_row = tk.Frame(connect_card, bg=BG_SIDEBAR)
 inputs_row.pack(fill=tk.X)
 
-# ID Input Column
 id_col = tk.Frame(inputs_row, bg=BG_SIDEBAR)
 id_col.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 14))
 tk.Label(id_col, text="Partner Eye Link ID", font=("Segoe UI", 9, "bold"), bg=BG_SIDEBAR, fg=TEXT_MUTED).pack(anchor="w", pady=(0, 6))
@@ -405,7 +421,6 @@ id_entry = tk.Entry(
 )
 id_entry.pack(fill=tk.X, ipady=10, padx=1)
 
-# Password Input Column
 pwd_col = tk.Frame(inputs_row, bg=BG_SIDEBAR)
 pwd_col.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 14))
 tk.Label(pwd_col, text="Session Password", font=("Segoe UI", 9, "bold"), bg=BG_SIDEBAR, fg=TEXT_MUTED).pack(anchor="w", pady=(0, 6))
@@ -422,7 +437,6 @@ pwd_entry = tk.Entry(
 )
 pwd_entry.pack(fill=tk.X, ipady=10, padx=1)
 
-# Connect Button Column
 btn_col = tk.Frame(inputs_row, bg=BG_SIDEBAR)
 btn_col.pack(side=tk.LEFT)
 tk.Label(btn_col, text=" ", font=("Segoe UI", 9), bg=BG_SIDEBAR).pack(pady=(0, 6))
@@ -442,7 +456,6 @@ connect_btn = tk.Button(
 )
 connect_btn.pack()
 
-# Recent Connections Section
 recent_section = tk.Frame(dashboard_frame, bg=BG_DARK)
 recent_section.pack(fill=tk.BOTH, expand=True)
 
@@ -505,7 +518,6 @@ def refresh_recent_list():
         ).pack(anchor="w")
 
 
-# 2. Remote Screen View (Hidden until connected)
 remote_frame = tk.Frame(main_area, bg="#000000")
 
 remote_toolbar = tk.Frame(remote_frame, bg=BG_SIDEBAR, height=46, padx=14)
@@ -521,7 +533,7 @@ fps_lbl.pack(side=tk.LEFT, padx=16)
 tk.Button(
     remote_toolbar,
     text="Disconnect",
-    command=disconnect_session,
+    command=lambda: disconnect_session(),
     font=("Segoe UI", 9, "bold"),
     bg=ACCENT_RED,
     fg=TEXT_PRIMARY,
@@ -530,6 +542,20 @@ tk.Button(
     pady=5,
     cursor="hand2",
 ).pack(side=tk.RIGHT, pady=8)
+
+view_mode_btn = tk.Button(
+    remote_toolbar,
+    text="Control: ON",
+    command=toggle_view_only,
+    font=("Segoe UI", 9, "bold"),
+    bg=ACCENT_BLUE,
+    fg=TEXT_PRIMARY,
+    bd=0,
+    padx=12,
+    pady=5,
+    cursor="hand2",
+)
+view_mode_btn.pack(side=tk.RIGHT, padx=(0, 8), pady=8)
 
 tk.Button(
     remote_toolbar,
