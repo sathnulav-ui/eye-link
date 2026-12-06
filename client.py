@@ -44,7 +44,7 @@ async def send_screen(ws):
     global is_sharing
     with mss.mss() as sct:
         monitor = sct.monitors[1]
-        while is_sharing:
+        while is_sharing and current_ws is ws:
             try:
                 sct_img = sct.grab(monitor)
                 img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
@@ -159,15 +159,20 @@ async def client_loop():
             root.after(0, lambda: update_status("Connecting to server...", "#f59e0b"))
             async with websockets.connect(SERVER_URL, max_size=None) as ws:
                 current_ws = ws
+                is_sharing = False
                 await ws.send(json.dumps({"action": "register", "id": CLIENT_ID, "password": PASSWORD}))
-                root.after(0, lambda: update_status("Ready for Connection", ACCENT_GREEN))
+                root.after(0, update_sharing_ui)
 
                 async for message in ws:
                     data = json.loads(message)
-                    if data["action"] == "ask_permission":
+                    action = data.get("action")
+                    if action == "ask_permission":
                         root.after(0, show_permission_popup)
-                    elif data["action"] == "control" and is_sharing:
+                    elif action == "control" and is_sharing:
                         handle_control(data)
+                    elif action in ["session_ended", "error"]:
+                        is_sharing = False
+                        root.after(0, update_sharing_ui)
         except Exception:
             is_sharing = False
             current_ws = None
