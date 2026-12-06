@@ -120,6 +120,11 @@ def stop_sharing_click():
     global is_sharing
     is_sharing = False
     update_sharing_ui()
+    if current_ws is not None:
+        asyncio.run_coroutine_threadsafe(
+            current_ws.send(json.dumps({"action": "stop_sharing"})),
+            loop,
+        )
 
 
 async def send_permission_result(ans):
